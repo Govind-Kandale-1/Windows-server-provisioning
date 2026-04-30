@@ -1,0 +1,127 @@
+name: Provision Windows Server
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  AWS_REGION: us-east-1
+  TF_WORKING_DIR: terraform
+
+jobs:
+  terraform-validate:
+    name: Terraform Validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.7.0"
+
+      - name: Terraform Init
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform init -backend=false
+
+      - name: Terraform Validate
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform validate
+
+      - name: Terraform Format Check
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform fmt -check
+
+  ansible-lint:
+    name: Ansible Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ansible and lint
+        run: |
+          pip install ansible ansible-lint pywinrm
+
+      - name: Run ansible-lint
+        run: ansible-lint ansible/playbooks/ --exclude ansible/roles/
+        continue-on-error: true
+
+  terraform-provision:
+    name: Terraform Provision
+    needs: [terraform-validate]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.7.0"
+
+      - name: Terraform Init
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform init
+
+      - name: Terraform Plan
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform plan -out=tfplan
+        env:
+          TF_VAR_public_key: ${{ secrets.WIN_SERVER_PUBLIC_KEY }}
+          TF_VAR_admin_password: ${{ secrets.WIN_ADMIN_PASSWORD }}
+
+      - name: Terraform Apply
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform apply -auto-approve tfplan
+        env:
+          TF_VAR_public_key: ${{ secrets.WIN_SERVER_PUBLIC_KEY }}
+          TF_VAR_admin_password: ${{ secrets.WIN_ADMIN_PASSWORD }}
+
+      - name: Export server IP
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          echo "WIN_SERVER_IP=$(terraform output -raw public_ips | tr -d '[]"' | awk '{print $1}')" >> $GITHUB_ENV
+
+  ansible-configure:
+    name: Ansible Configure
+    needs: terraform-provision
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ansible
+        run: pip install ansible pywinrm
+
+      - name: Wait for WinRM to be available
+        run: |
+          for i in {1..20}; do
+            nc -zw5 $WIN_SERVER_IP 5986 && break || sleep 15
+          done
+        env:
+          WIN_SERVER_IP: ${{ env.WIN_SERVER_IP }}
+
+      - name: Run baseline provisioning
+        working-directory: ansible
+        run: ansible-playbook playbooks/provision.yml
+        env:
+          WIN_SERVER_IP: ${{ env.WIN_SERVER_IP }}
+          WIN_ADMIN_PASSWORD: ${{ secrets.WIN_ADMIN_PASSWORD }}
+
+      - name: Apply security hardening
+        working-directory: ansible
+        run: ansible-playbook playbooks/security-hardening.yml
+        env:
+          WIN_SERVER_IP: ${{ env.WIN_SERVER_IP }}
+          WIN_ADMIN_PASSWORD: ${{ secrets.WIN_ADMIN_PASSWORD }}

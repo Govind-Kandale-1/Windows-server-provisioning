@@ -1,0 +1,23 @@
+---
+- name: Provision Windows Server baseline
+  hosts: windows_servers
+  gather_facts: true
+
+  roles:
+    - windows-baseline
+    - monitoring
+
+  post_tasks:
+    - name: Reboot if required
+      ansible.windows.win_reboot:
+        reboot_timeout: 300
+      when: ansible_reboot_pending | default(false)
+
+    - name: Run health check
+      ansible.windows.win_shell: |
+        C:\Scripts\Get-ServerHealth.ps1 -OutputJson
+      register: health_result
+
+    - name: Print health report
+      ansible.builtin.debug:
+        msg: "{{ health_result.stdout | from_json }}"

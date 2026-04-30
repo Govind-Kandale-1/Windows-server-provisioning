@@ -1,0 +1,41 @@
+---
+- name: Install and configure IIS
+  hosts: web_servers
+  gather_facts: true
+
+  vars:
+    site_name: "DefaultWebSite"
+    site_path: "C:\\inetpub\\wwwroot"
+    app_pool_name: "AppPool"
+
+  roles:
+    - windows-baseline
+    - iis
+
+  tasks:
+    - name: Ensure site directory exists
+      ansible.windows.win_file:
+        path: "{{ site_path }}"
+        state: directory
+
+    - name: Deploy placeholder index page
+      ansible.windows.win_copy:
+        content: |
+          <html><body><h1>Windows Server - IIS Ready</h1></body></html>
+        dest: "{{ site_path }}\\index.html"
+
+    - name: Verify IIS is running
+      ansible.windows.win_service:
+        name: W3SVC
+        state: started
+        start_mode: auto
+
+    - name: Confirm HTTP response
+      ansible.windows.win_uri:
+        url: "http://localhost/"
+        status_code: 200
+      register: iis_check
+
+    - name: Print IIS status
+      ansible.builtin.debug:
+        msg: "IIS responding with status {{ iis_check.status_code }}"

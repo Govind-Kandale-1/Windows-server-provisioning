@@ -1,0 +1,70 @@
+---
+- name: Apply security hardening baseline
+  hosts: windows_servers
+  gather_facts: true
+
+  tasks:
+    - name: Disable SMBv1
+      ansible.windows.win_shell: |
+        Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force
+      args:
+        executable: powershell
+
+    - name: Disable unnecessary services
+      ansible.windows.win_service:
+        name: "{{ item }}"
+        state: stopped
+        start_mode: disabled
+      loop:
+        - Fax
+        - XblAuthManager
+        - RemoteRegistry
+      ignore_errors: true
+
+    - name: Apply TLS hardening
+      ansible.windows.win_regedit:
+        path: "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\Protocols\\{{ item.protocol }}\\{{ item.role }}"
+        name: "{{ item.name }}"
+        data: "{{ item.value }}"
+        type: dword
+      loop:
+        - { protocol: "TLS 1.0", role: "Server", name: "Enabled", value: 0 }
+        - { protocol: "TLS 1.0", role: "Client", name: "Enabled", value: 0 }
+        - { protocol: "TLS 1.1", role: "Server", name: "Enabled", value: 0 }
+        - { protocol: "TLS 1.1", role: "Client", name: "Enabled", value: 0 }
+        - { protocol: "TLS 1.2", role: "Server", name: "Enabled", value: 1 }
+        - { protocol: "TLS 1.2", role: "Client", name: "Enabled", value: 1 }
+
+    - name: Configure Windows Firewall — block inbound by default
+      community.windows.win_firewall:
+        profiles:
+          - Domain
+          - Private
+          - Public
+        inbound_action: block
+        outbound_action: allow
+        state: enabled
+
+    - name: Allow RDP from management CIDR only
+      community.windows.win_firewall_rule:
+        name: Allow-RDP-Mgmt
+        localport: 3389
+        action: allow
+        direction: in
+        protocol: tcp
+        remoteip: "{{ management_cidr | default('10.0.0.0/8') }}"
+        state: present
+        enabled: true
+
+    - name: Enable Windows Defender real-time protection
+      ansible.windows.win_shell: |
+        Set-MpPreference -DisableRealtimeMonitoring $false
+        Set-MpPreference -MAPSReporting Advanced
+      args:
+        executable: powershell
+
+    - name: Run security baseline script
+      ansible.windows.win_shell: |
+        C:\Scripts\Set-SecurityBaseline.ps1
+      args:
+        executable: powershell

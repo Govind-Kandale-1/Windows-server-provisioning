@@ -1,0 +1,33 @@
+---
+- name: Install IIS and features
+  ansible.windows.win_feature:
+    name:
+      - Web-Server
+      - Web-Mgmt-Console
+      - Web-Asp-Net45
+      - Web-Http-Redirect
+      - Web-Filtering
+      - Web-IP-Security
+      - Web-Windows-Auth
+    state: present
+    include_management_tools: true
+  register: iis_install
+
+- name: Run IIS setup script
+  ansible.windows.win_shell: |
+    C:\Scripts\Install-IIS.ps1
+  args:
+    executable: powershell
+  when: iis_install.changed
+
+- name: Ensure W3SVC is running
+  ansible.windows.win_service:
+    name: W3SVC
+    state: started
+    start_mode: auto
+
+- name: Remove default IIS test page
+  ansible.windows.win_file:
+    path: C:\inetpub\wwwroot\iisstart.htm
+    state: absent
+  ignore_errors: true

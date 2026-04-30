@@ -1,0 +1,51 @@
+---
+- name: Ensure Scripts directory exists
+  ansible.windows.win_file:
+    path: C:\Scripts
+    state: directory
+
+- name: Copy PowerShell scripts
+  ansible.windows.win_copy:
+    src: "{{ item }}"
+    dest: "C:\\Scripts\\"
+  loop:
+    - ../../../powershell/setup/Set-SecurityBaseline.ps1
+    - ../../../powershell/setup/Get-ServerHealth.ps1
+    - ../../../powershell/setup/Configure-Firewall.ps1
+
+- name: Set execution policy
+  ansible.windows.win_shell: |
+    Set-ExecutionPolicy RemoteSigned -Scope LocalMachine -Force
+  args:
+    executable: powershell
+
+- name: Install Chocolatey
+  ansible.windows.win_shell: |
+    if (-not (Get-Command choco -ErrorAction SilentlyContinue)) {
+        Set-ExecutionPolicy Bypass -Scope Process -Force
+        [System.Net.ServicePointManager]::SecurityProtocol = 3072
+        iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
+    }
+  args:
+    executable: powershell
+
+- name: Install common tools via Chocolatey
+  chocolatey.chocolatey.win_chocolatey:
+    name: "{{ item }}"
+    state: present
+  loop:
+    - notepadplusplus
+    - 7zip
+    - git
+
+- name: Run security baseline
+  ansible.windows.win_shell: |
+    C:\Scripts\Set-SecurityBaseline.ps1
+  args:
+    executable: powershell
+
+- name: Apply firewall baseline
+  ansible.windows.win_shell: |
+    C:\Scripts\Configure-Firewall.ps1 -EnableWinRM
+  args:
+    executable: powershell

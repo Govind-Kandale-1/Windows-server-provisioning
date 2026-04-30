@@ -1,0 +1,67 @@
+---
+- name: Install CloudWatch Agent
+  ansible.windows.win_shell: |
+    $url = "https://s3.amazonaws.com/amazoncloudwatch-agent/windows/amd64/latest/amazon-cloudwatch-agent.msi"
+    $out = "C:\cloudwatch-agent.msi"
+    if (-not (Test-Path "C:\Program Files\Amazon\AmazonCloudWatchAgent\amazon-cloudwatch-agent.exe")) {
+        Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing
+        Start-Process msiexec.exe -ArgumentList "/i $out /qn" -Wait
+        Remove-Item $out
+    }
+  args:
+    executable: powershell
+
+- name: Deploy CloudWatch Agent config
+  ansible.windows.win_copy:
+    content: |
+      {
+        "logs": {
+          "logs_collected": {
+            "windows_events": {
+              "collect_list": [
+                {
+                  "event_name": "System",
+                  "event_levels": ["WARNING", "ERROR", "CRITICAL"],
+                  "log_group_name": "/windows-server/system",
+                  "log_stream_name": "{instance_id}"
+                },
+                {
+                  "event_name": "Security",
+                  "event_levels": ["WARNING", "ERROR", "CRITICAL"],
+                  "log_group_name": "/windows-server/security",
+                  "log_stream_name": "{instance_id}"
+                }
+              ]
+            }
+          }
+        },
+        "metrics": {
+          "metrics_collected": {
+            "Memory": {
+              "measurement": ["% Committed Bytes In Use"]
+            },
+            "LogicalDisk": {
+              "measurement": ["% Free Space"],
+              "resources": ["*"]
+            },
+            "Processor": {
+              "measurement": ["% Processor Time"]
+            }
+          }
+        }
+      }
+    dest: "C:\\ProgramData\\Amazon\\AmazonCloudWatchAgent\\cloudwatch-config.json"
+
+- name: Start CloudWatch Agent
+  ansible.windows.win_shell: |
+    & "C:\Program Files\Amazon\AmazonCloudWatchAgent\amazon-cloudwatch-agent-ctl.ps1" `
+      -a fetch-config -m ec2 -s `
+      -c file:C:\ProgramData\Amazon\AmazonCloudWatchAgent\cloudwatch-config.json
+  args:
+    executable: powershell
+
+- name: Ensure SSM Agent is running
+  ansible.windows.win_service:
+    name: AmazonSSMAgent
+    state: started
+    start_mode: auto
